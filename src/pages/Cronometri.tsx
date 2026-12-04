@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import db, { assicuraAtleta, DISCIPLINE, type Disciplina } from '../lib/db'
+import db, { assicuraAtleta, DISCIPLINE, ordinaNomi, type Disciplina } from '../lib/db'
 import { daTimestamp } from '../lib/stats'
 import { oggi, r2, tempo } from '../lib/format'
 
@@ -8,6 +8,7 @@ interface Crono {
   key: string
   atleta: string
   disciplina: Disciplina
+  attrezzo?: string
   start: number | null
   taps: number[] // alternati: tocco muro, ripartenza, tocco muro, …
   stop: number | null
@@ -36,7 +37,20 @@ export default function Cronometri() {
   const [cronos, setCronos] = useState<Crono[]>(() => leggi('crono.lista', [nuovo()]))
   const [vasca, setVasca] = useState<25 | 50>(() => leggi('crono.vasca', 25))
   const [, setTick] = useState(0)
-  const atleti = useLiveQuery(() => db.atleti.orderBy('nome').toArray(), []) ?? []
+  const atleti = useLiveQuery(() => db.atleti.toArray(), []) ?? []
+  const tuffi = useLiveQuery(() => db.tuffi.orderBy('data').toArray(), []) ?? []
+  const nomi = useMemo(() => ordinaNomi(atleti.map((a) => a.nome), atleti), [atleti])
+  const preferiti = useMemo(
+    () => atleti.filter((a) => a.preferito).sort((a, b) => a.preferito! - b.preferito!).map((a) => a.nome),
+    [atleti],
+  )
+  // ultimo attrezzo/specialità usati da ciascun atleta, per precompilare il cronometro
+  const ultimo = useMemo(() => {
+    const m = new Map<string, { disciplina: Disciplina; attrezzo?: string }>()
+    for (const t of tuffi) m.set(t.atleta.toLowerCase(), { disciplina: t.disciplina, attrezzo: t.attrezzo })
+    return m
+  }, [tuffi])
+  const attrezzi = useMemo(() => [...new Set(tuffi.map((t) => t.attrezzo).filter(Boolean) as string[])].sort(), [tuffi])
 
   useEffect(() => localStorage.setItem('crono.lista', JSON.stringify(cronos)), [cronos])
   useEffect(() => localStorage.setItem('crono.vasca', JSON.stringify(vasca)), [vasca])
@@ -66,6 +80,7 @@ export default function Cronometri() {
       data,
       atleta,
       disciplina: c.disciplina,
+      attrezzo: c.attrezzo?.trim() || undefined,
       vasca,
       numero: precedenti + 1,
       distanza,
@@ -105,8 +120,13 @@ export default function Cronometri() {
       </div>
 
       <datalist id="atleti">
-        {atleti.map((a) => (
-          <option key={a.id} value={a.nome} />
+        {nomi.map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
+      <datalist id="attrezzi">
+        {attrezzi.map((a) => (
+          <option key={a} value={a} />
         ))}
       </datalist>
 
@@ -117,6 +137,13 @@ export default function Cronometri() {
           indice={i}
           vasca={vasca}
           puoRimuovere={cronos.length > 1}
+          suggeriti={preferiti.filter((n) => !cronos.some((x) => x.atleta.trim().toLowerCase() === n.toLowerCase()))}
+          onAtleta={(nome) =>
+            aggiorna(c.key, (x) => {
+              const u = ultimo.get(nome.trim().toLowerCase())
+              return u ? { ...x, atleta: nome, disciplina: u.disciplina || x.disciplina, attrezzo: u.attrezzo ?? x.attrezzo } : { ...x, atleta: nome }
+            })
+          }
           onChange={(f) => aggiorna(c.key, f)}
           onRimuovi={() => setCronos((cs) => cs.filter((x) => x.key !== c.key))}
           onSalva={(d, n) => salva(c, d, n)}
@@ -133,6 +160,8 @@ function Scheda({
   indice,
   vasca,
   puoRimuovere,
+  suggeriti,
+  onAtleta,
   onChange,
   onRimuovi,
   onSalva,
@@ -141,6 +170,8 @@ function Scheda({
   indice: number
   vasca: 25 | 50
   puoRimuovere: boolean
+  suggeriti: string[]
+  onAtleta: (nome: string) => void
   onChange: (f: (c: Crono) => Crono) => void
   onRimuovi: () => void
   onSalva: (distanza: number, note: string) => Promise<void>
@@ -167,7 +198,7 @@ function Scheda({
         <input
           list="atleti"
           value={c.atleta}
-          onChange={(e) => onChange((x) => ({ ...x, atleta: e.target.value }))}
+          onChange={(e) => onAtleta(e.target.value)}
           placeholder={`Atleta ${indice + 1}`}
           className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-base font-semibold"
         />
@@ -186,6 +217,23 @@ function Scheda({
           </button>
         )}
       </div>
+
+      {fase === 'pronto' && !nomeOk && suggeriti.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {suggeriti.map((n) => (
+            <button key={n} onClick={() => onAtleta(n)} className="rounded-full bg-amber-50 px-2.5 py-1 text-sm text-amber-900 ring-1 ring-amber-200">
+              ★ {n}
+            </button>
+          ))}
+        </div>
+      )}
+      <input
+        list="attrezzi"
+        value={c.attrezzo ?? ''}
+        onChange={(e) => onChange((x) => ({ ...x, attrezzo: e.target.value }))}
+        placeholder="Attrezzo (es. C4 250 Carbon)"
+        className="mt-1.5 w-full rounded-lg border border-slate-200 px-2 py-1 text-sm text-teal-900"
+      />
 
       <div className="mt-2 flex items-end justify-between">
         <div className="font-mono text-4xl font-bold tabular-nums tracking-tight">{tempo(totale)}</div>

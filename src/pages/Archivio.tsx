@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import db, { assicuraAtleta, DISCIPLINE, type Disciplina, type Tuffo } from '../lib/db'
+import db, { assicuraAtleta, DISCIPLINE, impostaPreferito, ordinaNomi, type Disciplina, type Tuffo } from '../lib/db'
 import { esportaExcel, importaExcel } from '../lib/excel'
 import { oggi } from '../lib/format'
 import { Card, ElencoTuffi, Vuoto } from './Statistiche'
 
-const firma = (t: Tuffo) => `${t.data}|${t.atleta.toLowerCase()}|${t.distanza}|${t.nuoto.join(',')}`
+// tempi arrotondati al decimo: l'export Excel arrotonda al centesimo e non deve creare doppioni
+const firma = (t: Tuffo) => `${t.data}|${t.atleta.toLowerCase()}|${t.distanza}|${t.nuoto.map((n) => n.toFixed(1)).join(',')}`
 
 function scarica(blob: Blob, nome: string) {
   const url = URL.createObjectURL(blob)
@@ -16,23 +17,47 @@ function scarica(blob: Blob, nome: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+/** Aggiunge i tuffi nuovi; per quelli già presenti completa attrezzo/specialità se mancanti o diversi nel file. */
 async function aggiungiSenzaDoppioni(nuovi: Tuffo[]) {
-  const esistenti = new Set((await db.tuffi.toArray()).map(firma))
-  const daAggiungere = nuovi.filter((t) => !esistenti.has(firma(t))).map(({ id: _id, ...t }) => t)
+  const esistenti = new Map((await db.tuffi.toArray()).map((t) => [firma(t), t]))
+  const daAggiungere: Tuffo[] = []
+  let aggiornati = 0
+  for (const { id: _id, ...t } of nuovi) {
+    const e = esistenti.get(firma(t))
+    if (!e) {
+      daAggiungere.push(t)
+      esistenti.set(firma(t), t)
+      continue
+    }
+    const modifiche: Partial<Tuffo> = {}
+    if (t.attrezzo && t.attrezzo !== e.attrezzo) modifiche.attrezzo = t.attrezzo
+    if (t.disciplina && t.disciplina !== e.disciplina) modifiche.disciplina = t.disciplina
+    if (Object.keys(modifiche).length) {
+      await db.tuffi.update(e.id!, modifiche)
+      aggiornati++
+    }
+  }
   await db.tuffi.bulkAdd(daAggiungere)
   for (const n of new Set(daAggiungere.map((t) => t.atleta))) await assicuraAtleta(n)
-  return { aggiunti: daAggiungere.length, doppioni: nuovi.length - daAggiungere.length }
+  return { aggiunti: daAggiungere.length, aggiornati, doppioni: nuovi.length - daAggiungere.length - aggiornati }
 }
+
+const esito = (r: { aggiunti: number; aggiornati: number; doppioni: number }) =>
+  [`${r.aggiunti} tuffi aggiunti`, r.aggiornati && `${r.aggiornati} aggiornati (attrezzo/specialità)`, r.doppioni && `${r.doppioni} già presenti`]
+    .filter(Boolean)
+    .join(', ')
 
 export default function Archivio() {
   const tuffi = useLiveQuery(() => db.tuffi.toArray(), []) ?? []
+  const atleti = useLiveQuery(() => db.atleti.toArray(), []) ?? []
   const [filtro, setFiltro] = useState('')
   const [aperto, setAperto] = useState<Tuffo | null>(null)
   const [msg, setMsg] = useState('')
   const fileExcel = useRef<HTMLInputElement>(null)
   const fileJson = useRef<HTMLInputElement>(null)
 
-  const nomi = useMemo(() => [...new Set(tuffi.map((t) => t.atleta))].sort((a, b) => a.localeCompare(b)), [tuffi])
+  const nomi = useMemo(() => ordinaNomi(tuffi.map((t) => t.atleta), atleti), [tuffi, atleti])
+  const attrezzi = useMemo(() => [...new Set(tuffi.map((t) => t.attrezzo).filter(Boolean) as string[])].sort(), [tuffi])
   const elenco = useMemo(
     () =>
       tuffi
@@ -44,8 +69,8 @@ export default function Archivio() {
   async function importaXlsx(f: File) {
     try {
       const { tuffi: letti, scartate } = await importaExcel(await f.arrayBuffer())
-      const { aggiunti, doppioni } = await aggiungiSenzaDoppioni(letti)
-      setMsg(`Importati ${aggiunti} tuffi${doppioni ? `, ${doppioni} già presenti` : ''}${scartate ? `, ${scartate} righe saltate (senza data o atleta)` : ''}.`)
+      const r = await aggiungiSenzaDoppioni(letti)
+      setMsg(`${esito(r)}${scartate ? `, ${scartate} righe saltate (senza data o atleta)` : ''}.`)
     } catch (e) {
       setMsg(`Errore import: ${(e as Error).message}`)
     }
@@ -54,8 +79,7 @@ export default function Archivio() {
   async function ripristina(f: File) {
     try {
       const dati = JSON.parse(await f.text()) as { tuffi: Tuffo[] }
-      const { aggiunti, doppioni } = await aggiungiSenzaDoppioni(dati.tuffi)
-      setMsg(`Ripristinati ${aggiunti} tuffi${doppioni ? `, ${doppioni} già presenti` : ''}.`)
+      setMsg(`Ripristino: ${esito(await aggiungiSenzaDoppioni(dati.tuffi))}.`)
     } catch (e) {
       setMsg(`File non valido: ${(e as Error).message}`)
     }
@@ -114,12 +138,30 @@ export default function Archivio() {
         </Card>
       )}
 
-      {aperto && <Modifica tuffo={aperto} onChiudi={() => setAperto(null)} />}
+      <Card titolo="Atleti preferiti (in cima alle liste)">
+        <div className="flex flex-wrap gap-1.5">
+          {ordinaNomi([...atleti.map((a) => a.nome), ...nomi], atleti).map((n) => {
+            const pref = atleti.find((a) => a.nome.toLowerCase() === n.toLowerCase())?.preferito
+            return (
+              <button
+                key={n}
+                onClick={() => impostaPreferito(n, !pref)}
+                className={`rounded-full px-3 py-1 text-sm ${pref ? 'bg-amber-100 font-semibold text-amber-900 ring-1 ring-amber-300' : 'bg-slate-100 text-slate-600'}`}
+              >
+                {pref ? '★' : '☆'} {n}
+              </button>
+            )
+          })}
+        </div>
+        <p className="mt-2 text-xs text-slate-500">Tocca per aggiungere o togliere la stella. I preferiti compaiono per primi, nell'ordine in cui li hai aggiunti.</p>
+      </Card>
+
+      {aperto && <Modifica tuffo={aperto} attrezzi={attrezzi} onChiudi={() => setAperto(null)} />}
     </div>
   )
 }
 
-function Modifica({ tuffo, onChiudi }: { tuffo: Tuffo; onChiudi: () => void }) {
+function Modifica({ tuffo, attrezzi, onChiudi }: { tuffo: Tuffo; attrezzi: string[]; onChiudi: () => void }) {
   const [t, setT] = useState(tuffo)
   const campo = 'w-full rounded-lg border border-slate-300 px-2 py-1.5'
   return (
@@ -156,6 +198,15 @@ function Modifica({ tuffo, onChiudi }: { tuffo: Tuffo; onChiudi: () => void }) {
             </select>
           </label>
           <label className="col-span-2">
+            Attrezzo (modello pinne / monopinna)
+            <input list="attrezzi-mod" value={t.attrezzo ?? ''} onChange={(e) => setT({ ...t, attrezzo: e.target.value || undefined })} className={campo} />
+            <datalist id="attrezzi-mod">
+              {attrezzi.map((a) => (
+                <option key={a} value={a} />
+              ))}
+            </datalist>
+          </label>
+          <label className="col-span-2">
             Note
             <input value={t.note ?? ''} onChange={(e) => setT({ ...t, note: e.target.value || undefined })} className={campo} />
           </label>
@@ -163,7 +214,7 @@ function Modifica({ tuffo, onChiudi }: { tuffo: Tuffo; onChiudi: () => void }) {
         <div className="flex gap-2 pt-1">
           <button
             onClick={async () => {
-              await db.tuffi.put({ ...t, atleta: t.atleta.trim() })
+              await db.tuffi.put({ ...t, atleta: t.atleta.trim(), attrezzo: t.attrezzo?.trim() || undefined })
               await assicuraAtleta(t.atleta)
               onChiudi()
             }}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import db, { DISCIPLINE, type Tuffo } from '../lib/db'
+import db, { DISCIPLINE, ordinaNomi, type Tuffo } from '../lib/db'
 import { analizza, statistiche } from '../lib/stats'
 import { dataIt, num, perc, tempo } from '../lib/format'
 
@@ -9,24 +9,36 @@ type Periodo = 'tutto' | '90' | '30'
 
 export default function Statistiche() {
   const tuffi = useLiveQuery(() => db.tuffi.toArray(), []) ?? []
-  const nomi = useMemo(() => [...new Set(tuffi.map((t) => t.atleta))].sort((a, b) => a.localeCompare(b)), [tuffi])
+  const atleti = useLiveQuery(() => db.atleti.toArray(), []) ?? []
+  const nomi = useMemo(() => ordinaNomi(tuffi.map((t) => t.atleta), atleti), [tuffi, atleti])
+  const preferiti = useMemo(() => new Set(atleti.filter((a) => a.preferito).map((a) => a.nome.toLowerCase())), [atleti])
   const [atleta, setAtleta] = useState<string>(() => localStorage.getItem('stat.atleta') ?? '')
   const [vasca, setVasca] = useState<25 | 50>(25)
   const [disc, setDisc] = useState<string>('Tutte')
   const [periodo, setPeriodo] = useState<Periodo>('tutto')
+  const [attrezzo, setAttrezzo] = useState<string>('Tutti')
 
   useEffect(() => {
     if (nomi.length && !nomi.includes(atleta)) setAtleta(nomi[0])
   }, [nomi, atleta])
   useEffect(() => localStorage.setItem('stat.atleta', atleta), [atleta])
 
-  const filtrati = useMemo(() => {
+  // filtri comuni (vasca, specialità, periodo) prima di atleta e attrezzo
+  const base = useMemo(() => {
     const limite = periodo === 'tutto' ? '' : new Date(Date.now() - Number(periodo) * 864e5).toISOString().slice(0, 10)
-    return tuffi.filter(
-      (t) =>
-        t.atleta === atleta && t.vasca === vasca && (disc === 'Tutte' || t.disciplina === disc) && t.data >= limite,
-    )
-  }, [tuffi, atleta, vasca, disc, periodo])
+    return tuffi.filter((t) => t.vasca === vasca && (disc === 'Tutte' || t.disciplina === disc) && t.data >= limite)
+  }, [tuffi, vasca, disc, periodo])
+  const dellAtleta = useMemo(() => base.filter((t) => t.atleta === atleta), [base, atleta])
+  const attrezzi = useMemo(() => {
+    const n = new Map<string, number>()
+    dellAtleta.forEach((t) => n.set(t.attrezzo || 'n.d.', (n.get(t.attrezzo || 'n.d.') ?? 0) + 1))
+    return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([a]) => a)
+  }, [dellAtleta])
+  useEffect(() => {
+    if (attrezzo !== 'Tutti' && !attrezzi.includes(attrezzo)) setAttrezzo('Tutti')
+  }, [attrezzi, attrezzo])
+  const conAttrezzo = (t: Tuffo) => attrezzo === 'Tutti' || (t.attrezzo || 'n.d.') === attrezzo
+  const filtrati = useMemo(() => dellAtleta.filter((t) => attrezzo === "Tutti" || (t.attrezzo || "n.d.") === attrezzo), [dellAtleta, attrezzo])
   const s = useMemo(() => statistiche(filtrati), [filtrati])
 
   if (!tuffi.length)
@@ -41,6 +53,7 @@ export default function Statistiche() {
             onClick={() => setAtleta(n)}
             className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-semibold ${atleta === n ? 'bg-sky-700 text-white' : 'bg-white shadow-sm'}`}
           >
+            {preferiti.has(n.toLowerCase()) && '★ '}
             {n}
           </button>
         ))}
@@ -55,6 +68,19 @@ export default function Statistiche() {
           onChange={(v) => setPeriodo(v as Periodo)}
         />
       </div>
+      {attrezzi.length > 1 && (
+        <div className="flex gap-1 overflow-x-auto pb-1 text-sm">
+          {['Tutti', ...attrezzi].map((a) => (
+            <button
+              key={a}
+              onClick={() => setAttrezzo(a)}
+              className={`shrink-0 rounded-lg px-2.5 py-1 ${attrezzo === a ? 'bg-teal-700 text-white' : 'bg-white text-slate-600 shadow-sm'}`}
+            >
+              {a === 'Tutti' ? 'Tutti gli attrezzi' : a}
+            </button>
+          ))}
+        </div>
+      )}
 
       {!s ? (
         <Vuoto testo="Nessun tuffo con questi filtri." />
@@ -80,6 +106,8 @@ export default function Statistiche() {
               sotto="ultima vasca − prima vasca"
             />
           </div>
+
+          {attrezzi.length > 1 && <ConfrontoAttrezzi tuffi={dellAtleta} />}
 
           <Card titolo="Stima tempi (passo + virata medi)">
             <div className="grid grid-cols-4 gap-2 text-center">
@@ -145,12 +173,60 @@ export default function Statistiche() {
         </>
       )}
 
-      <Confronto tuffi={tuffi.filter((t) => t.vasca === vasca && (disc === 'Tutte' || t.disciplina === disc))} vasca={vasca} />
+      <Confronto tuffi={base.filter(conAttrezzo)} vasca={vasca} titolo={attrezzo === 'Tutti' ? '' : attrezzo} />
     </div>
   )
 }
 
-function Confronto({ tuffi, vasca }: { tuffi: Tuffo[]; vasca: number }) {
+function ConfrontoAttrezzi({ tuffi }: { tuffi: Tuffo[] }) {
+  const righe = useMemo(() => {
+    const g = new Map<string, Tuffo[]>()
+    tuffi.forEach((t) => {
+      const k = `${t.attrezzo || 'n.d.'}|${t.disciplina || '–'}`
+      g.set(k, [...(g.get(k) ?? []), t])
+    })
+    return [...g.entries()].map(([k, ts]) => ({ k: k.split('|'), s: statistiche(ts)! })).sort((a, b) => b.s.velLorda - a.s.velLorda)
+  }, [tuffi])
+  const migliore = righe[0]?.s.velLorda
+  return (
+    <Card titolo="Confronto attrezzi">
+      <div className="-mx-3 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-slate-500">
+            <tr>
+              <th className="px-3 py-1 text-left">Attrezzo</th>
+              <th className="px-2 text-right">Tuffi</th>
+              <th className="px-2 text-right">Passo</th>
+              <th className="px-2 text-right">Virata</th>
+              <th className="px-2 text-right">Lorda</th>
+              <th className="px-3 text-right">Netta</th>
+            </tr>
+          </thead>
+          <tbody>
+            {righe.map(({ k: [attr, disc], s }) => (
+              <tr key={attr + disc} className="border-t border-slate-100">
+                <td className="px-3 py-1.5">
+                  <div className="font-medium">{attr}</div>
+                  <div className="text-[11px] text-slate-500">
+                    {disc} · max {s.distanzaMax} m
+                  </div>
+                </td>
+                <td className="px-2 text-right">{s.tuffi}</td>
+                <td className="px-2 text-right font-mono">{tempo(s.passoMedio)}</td>
+                <td className="px-2 text-right font-mono">{tempo(s.viratamedia)}</td>
+                <td className={`px-2 text-right font-mono ${s.velLorda === migliore ? 'font-bold text-teal-700' : ''}`}>{num(s.velLorda)}</td>
+                <td className="px-3 text-right font-mono">{num(s.velNetta)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-1 text-[11px] text-slate-500">Velocità in m/s. Con pochi tuffi per attrezzo il confronto è solo indicativo.</p>
+    </Card>
+  )
+}
+
+function Confronto({ tuffi, vasca, titolo }: { tuffi: Tuffo[]; vasca: number; titolo: string }) {
   const righe = useMemo(() => {
     const g = new Map<string, Tuffo[]>()
     tuffi.forEach((t) => g.set(t.atleta, [...(g.get(t.atleta) ?? []), t]))
@@ -158,7 +234,7 @@ function Confronto({ tuffi, vasca }: { tuffi: Tuffo[]; vasca: number }) {
   }, [tuffi])
   if (righe.length < 2) return null
   return (
-    <Card titolo={`Confronto atleti (vasca ${vasca} m)`}>
+    <Card titolo={`Confronto atleti (vasca ${vasca} m${titolo ? ` · ${titolo}` : ''})`}>
       <div className="-mx-3 overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-xs text-slate-500">
@@ -206,6 +282,7 @@ export function ElencoTuffi({ tuffi, onApri }: { tuffi: Tuffo[]; onApri?: (t: Tu
             </div>
             <div className="mt-0.5 flex flex-wrap gap-1 font-mono text-[11px]">
               {t.disciplina && <span className="rounded bg-slate-100 px-1">{t.disciplina}</span>}
+              {t.attrezzo && <span className="rounded bg-teal-50 px-1 text-teal-900">{t.attrezzo}</span>}
               {t.nuoto.map((n, i) => (
                 <span key={i} className="contents">
                   <span className="rounded bg-sky-50 px-1 text-sky-900">{tempo(n)}</span>

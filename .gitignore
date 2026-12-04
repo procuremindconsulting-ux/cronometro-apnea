@@ -5,3 +5,4 @@ dist-ssr
 .DS_Store
 scripts/_test-output.docx
 _test
+public/_test

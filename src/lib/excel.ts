@@ -113,6 +113,7 @@ export async function importaExcel(file: ArrayBuffer): Promise<EsitoImport> {
         return
       }
       const distanza = numero(get('Distanza (m)') ?? get('Distanza')) ?? nuoto.length * vasca
+      const attrezzo = () => String(get('Attrezzo') ?? '').trim() || undefined
       // serie tipo "8*25" registrata su una riga: i valori "v" sono recuperi, non virate → un tuffo per ripetuta
       const serie = String(get('Note') ?? '').match(/(\d+)\s*[*x×]\s*(\d+)/i)
       if (serie && !nuovo) {
@@ -130,6 +131,7 @@ export async function importaExcel(file: ArrayBuffer): Promise<EsitoImport> {
               nuoto: nuoto.slice(da, da + vaschePerRip),
               virate: virate.slice(da, da + vaschePerRip - 1),
               note: `${serie[0]} (${k + 1}/${rip})`,
+              attrezzo: attrezzo(),
               creatoIl: adesso,
             })
           }
@@ -147,6 +149,7 @@ export async function importaExcel(file: ArrayBuffer): Promise<EsitoImport> {
         virate,
         uscita,
         note: String(get('Note') ?? '').trim() || undefined,
+        attrezzo: attrezzo(),
         creatoIl: adesso,
       })
     })
@@ -173,7 +176,7 @@ export async function esportaExcel(tuffi: Tuffo[]): Promise<Blob> {
     ['Data', 11], ['Atleta', 16], ['Specialità', 9], ['Vasca (m)', 7], ['Apnea #', 7], ['Distanza (m)', 9],
     ['Totale (s)', 9], ['mm:ss', 8], ['Nuoto (s)', 9], ['Virate (s)', 9], ['Uscita (s)', 8],
     ['Passo medio vasca (s)', 10], ['Virata media (s)', 9], ['Vel. lorda (m/s)', 9], ['Vel. netta (m/s)', 9],
-    ['% tempo virate', 9], ['Note', 22],
+    ['% tempo virate', 9], ['Attrezzo', 20], ['Note', 22],
   ] as const
   const tratti: string[] = []
   for (let i = 1; i <= maxTratti; i++) tratti.push(`N${i}`, `V${i}`)
@@ -190,7 +193,7 @@ export async function esportaExcel(tuffi: Tuffo[]): Promise<Blob> {
       r2(a.totale), null, r2(a.tempoNuoto), r2(a.tempoVirate), t.uscita != null ? r2(t.uscita) : null,
       isFinite(a.passoMedio) ? r2(a.passoMedio) : null, isFinite(a.viratamedia) ? r2(a.viratamedia) : null,
       isFinite(a.velLorda) ? r2(a.velLorda) : null, isFinite(a.velNetta) ? r2(a.velNetta) : null,
-      isFinite(a.quotaVirate) ? a.quotaVirate : null, t.note ?? null, ...parti,
+      isFinite(a.quotaVirate) ? a.quotaVirate : null, t.attrezzo ?? null, t.note ?? null, ...parti,
     ])
     const r = row.number
     row.getCell(8).value = { formula: `TEXT(G${r}/86400,"[m]:ss.0")`, result: '' }
@@ -202,7 +205,7 @@ export async function esportaExcel(tuffi: Tuffo[]): Promise<Blob> {
   // ---- Foglio Statistiche atleti
   const st = wb.addWorksheet('Statistiche atleti', { views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }] })
   st.columns = [
-    ['Atleta', 16], ['Vasca (m)', 7], ['Specialità', 10], ['Tuffi', 6], ['Giornate', 8], ['Metri totali', 8],
+    ['Atleta', 16], ['Vasca (m)', 7], ['Specialità', 10], ['Attrezzo', 20], ['Tuffi', 6], ['Giornate', 8], ['Metri totali', 8],
     ['Distanza max (m)', 9], ['Distanza media (m)', 9], ['Durata max (s)', 9], ['Durata media (s)', 9],
     ['Passo medio vasca (s)', 10], ['Vasca migliore (s)', 9], ['Virata media (s)', 9], ['Virata migliore (s)', 9],
     ['Vel. lorda media (m/s)', 10], ['Vel. lorda max (m/s)', 10], ['Vel. netta media (m/s)', 10],
@@ -212,29 +215,33 @@ export async function esportaExcel(tuffi: Tuffo[]): Promise<Blob> {
   st.getRow(1).eachCell((c) => (c.style = STILE_HEADER))
   st.getRow(1).height = 45
 
+  // per atleta e vasca: totale, poi per specialità, poi per attrezzo dentro la specialità
   const gruppi = new Map<string, Tuffo[]>()
   for (const t of ordinati) {
-    for (const disc of ['Tutte', t.disciplina || 'n.d.']) {
-      const k = `${t.atleta}|${t.vasca}|${disc}`
+    const disc = t.disciplina || 'n.d.'
+    for (const k of [`${t.atleta}|${t.vasca}|Tutte|Tutti`, `${t.atleta}|${t.vasca}|${disc}|Tutti`, `${t.atleta}|${t.vasca}|${disc}|${t.attrezzo || 'n.d.'}`])
       gruppi.set(k, [...(gruppi.get(k) ?? []), t])
-    }
   }
   const fin = (v: number, d = 2) => (isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : null)
-  const ordine = (k: string) => k.replace(/\|Tutte$/, '|0').replace(/\|n\.d\.$/, '|z')
+  const ordine = (k: string) => k.replace(/\|Tutte\|/, '|0|').replace(/\|Tutti$/, '|0').replace(/\|n\.d\./g, '|zz')
   for (const k of [...gruppi.keys()].sort((a, b) => ordine(a).localeCompare(ordine(b)))) {
-    const [atleta, vasca, disc] = k.split('|')
+    const [atleta, vasca, disc, attr] = k.split('|')
+    // salta la riga per attrezzo se coincide con quella della specialità (un solo attrezzo)
+    if (attr !== 'Tutti' && gruppi.get(`${atleta}|${vasca}|${disc}|Tutti`)!.length === gruppi.get(k)!.length) continue
     const s = statistiche(gruppi.get(k)!)!
+    const unicoAttr = new Set(gruppi.get(k)!.map((t) => t.attrezzo || 'n.d.'))
     const row = st.addRow([
-      atleta, Number(vasca), disc, s.tuffi, s.giornate, s.metriTotali, s.distanzaMax, fin(s.distanzaMedia, 0),
+      atleta, Number(vasca), disc, attr === 'Tutti' && unicoAttr.size === 1 ? [...unicoAttr][0] : attr, s.tuffi, s.giornate, s.metriTotali, s.distanzaMax, fin(s.distanzaMedia, 0),
       fin(s.durataMax, 1), fin(s.durataMedia, 1), fin(s.passoMedio), fin(s.passoMigliore), fin(s.viratamedia),
       fin(s.virataMigliore), fin(s.velLorda), fin(s.velLordaMax), fin(s.velNetta), fin(s.quotaVirate, 3),
       fin(s.regolarita, 3), fin(s.calo), fin(s.proiezione(100), 1), fin(s.proiezione(150), 1), fin(s.proiezione(200), 1),
     ])
     if (disc === 'Tutte') row.font = { bold: true }
+    else if (attr !== 'Tutti') row.font = { italic: true, color: { argb: 'FF475569' } }
   }
-  st.getColumn(18).numFmt = '0.0%'
   st.getColumn(19).numFmt = '0.0%'
-  st.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 23 } }
+  st.getColumn(20).numFmt = '0.0%'
+  st.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 24 } }
 
   // ---- Legenda
   const lg = wb.addWorksheet('Legenda')
