@@ -17,8 +17,14 @@ function scarica(blob: Blob, nome: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-/** Aggiunge i tuffi nuovi; per quelli già presenti completa attrezzo/specialità se mancanti o diversi nel file. */
-async function aggiungiSenzaDoppioni(nuovi: Tuffo[]) {
+type Campo = 'disciplina' | 'attrezzo' | 'note' | 'numero' | 'uscita' | 'vasca'
+const TUTTI_I_CAMPI = new Set<Campo>(['disciplina', 'attrezzo', 'note', 'numero', 'uscita', 'vasca'])
+
+/**
+ * Aggiunge i tuffi nuovi. Per quelli già presenti il file è il riferimento: i campi che il file contiene
+ * (specialità, attrezzo, note, n°, uscita, vasca) e i tempi di virata sovrascrivono quelli in archivio.
+ */
+async function importa(nuovi: Tuffo[], campi: Set<Campo>) {
   // più tuffi possono avere la stessa firma (es. ripetute 25 m con tempi quasi uguali):
   // ogni riga del file si abbina a un solo tuffo esistente, preferendo quello con i tempi identici
   const esistenti = new Map<string, Tuffo[]>()
@@ -34,23 +40,31 @@ async function aggiungiSenzaDoppioni(nuovi: Tuffo[]) {
       daAggiungere.push(t)
       continue
     }
-    const modifiche: Partial<Tuffo> = {}
-    if (t.attrezzo && t.attrezzo !== e.attrezzo) modifiche.attrezzo = t.attrezzo
-    if (t.disciplina && t.disciplina !== e.disciplina) modifiche.disciplina = t.disciplina
+    const modifiche: Record<string, unknown> = {}
+    for (const c of campi) if ((t[c] ?? null) !== (e[c] ?? null)) modifiche[c] = t[c]
+    if (JSON.stringify(t.virate.map((v) => v?.toFixed(2))) !== JSON.stringify(e.virate.map((v) => v?.toFixed(2)))) modifiche.virate = t.virate
+    if (tempi(t) !== tempi(e)) modifiche.nuoto = t.nuoto
     if (Object.keys(modifiche).length) {
-      await db.tuffi.update(e.id!, modifiche)
+      await db.tuffi.update(e.id!, modifiche as Partial<Tuffo>)
       aggiornati++
     }
   }
   await db.tuffi.bulkAdd(daAggiungere)
   for (const n of new Set(daAggiungere.map((t) => t.atleta))) await assicuraAtleta(n)
-  return { aggiunti: daAggiungere.length, aggiornati, doppioni: nuovi.length - daAggiungere.length - aggiornati }
+  return { aggiunti: daAggiungere.length, aggiornati, invariati: nuovi.length - daAggiungere.length - aggiornati }
 }
 
-const esito = (r: { aggiunti: number; aggiornati: number; doppioni: number }) =>
-  [`${r.aggiunti} tuffi aggiunti`, r.aggiornati && `${r.aggiornati} aggiornati (attrezzo/specialità)`, r.doppioni && `${r.doppioni} già presenti`]
+const esito = (r: { aggiunti: number; aggiornati: number; invariati: number }) =>
+  [`${r.aggiunti} tuffi aggiunti`, r.aggiornati && `${r.aggiornati} aggiornati`, r.invariati && `${r.invariati} invariati`]
     .filter(Boolean)
     .join(', ')
+
+async function scaricaBackup() {
+  const tuffi = await db.tuffi.toArray()
+  if (!tuffi.length) return
+  const dati = { versione: 1, esportatoIl: new Date().toISOString(), tuffi }
+  scarica(new Blob([JSON.stringify(dati)], { type: 'application/json' }), `cronometro-apnea-backup-${oggi()}.json`)
+}
 
 export default function Archivio() {
   const tuffi = useLiveQuery(() => db.tuffi.toArray(), []) ?? []
@@ -59,6 +73,7 @@ export default function Archivio() {
   const [aperto, setAperto] = useState<Tuffo | null>(null)
   const [msg, setMsg] = useState('')
   const fileExcel = useRef<HTMLInputElement>(null)
+  const fileSostituisci = useRef<HTMLInputElement>(null)
   const fileJson = useRef<HTMLInputElement>(null)
 
   const nomi = useMemo(() => ordinaNomi(tuffi.map((t) => t.atleta), atleti), [tuffi, atleti])
@@ -71,11 +86,18 @@ export default function Archivio() {
     [tuffi, filtro],
   )
 
-  async function importaXlsx(f: File) {
+  async function importaXlsx(f: File, sostituisci: boolean) {
     try {
-      const { tuffi: letti, scartate } = await importaExcel(await f.arrayBuffer())
-      const r = await aggiungiSenzaDoppioni(letti)
-      setMsg(`${esito(r)}${scartate ? `, ${scartate} righe saltate (senza data o atleta)` : ''}.`)
+      const { tuffi: letti, scartate, campi } = await importaExcel(await f.arrayBuffer())
+      if (!letti.length) return setMsg('Nel file non ho trovato tuffi: archivio non modificato.')
+      if (sostituisci) {
+        const n = await db.tuffi.count()
+        if (!confirm(`Sostituire i ${n} tuffi in archivio con i ${letti.length} del file?\nPrima viene scaricato un backup.`)) return
+        await scaricaBackup()
+        await db.tuffi.clear()
+      }
+      const r = await importa(letti, campi)
+      setMsg(`${sostituisci ? 'Archivio sostituito: ' : ''}${esito(r)}${scartate ? `, ${scartate} righe saltate (senza data o atleta)` : ''}.`)
     } catch (e) {
       setMsg(`Errore import: ${(e as Error).message}`)
     }
@@ -84,10 +106,18 @@ export default function Archivio() {
   async function ripristina(f: File) {
     try {
       const dati = JSON.parse(await f.text()) as { tuffi: Tuffo[] }
-      setMsg(`Ripristino: ${esito(await aggiungiSenzaDoppioni(dati.tuffi))}.`)
+      setMsg(`Ripristino: ${esito(await importa(dati.tuffi, TUTTI_I_CAMPI))}.`)
     } catch (e) {
       setMsg(`File non valido: ${(e as Error).message}`)
     }
+  }
+
+  async function svuota() {
+    const n = await db.tuffi.count()
+    if (!confirm(`Eliminare tutti i ${n} tuffi dell'archivio?\nPrima viene scaricato un backup. Atleti e preferiti restano.`)) return
+    await scaricaBackup()
+    await db.tuffi.clear()
+    setMsg(`Archivio svuotato (${n} tuffi eliminati). Il backup è nei download.`)
   }
 
   return (
@@ -105,13 +135,21 @@ export default function Archivio() {
             Importa Excel
           </button>
           <button
+            onClick={() => fileSostituisci.current?.click()}
+            className="rounded-lg bg-white px-3 py-2 text-slate-700 shadow-sm ring-1 ring-amber-300"
+          >
+            Sostituisci con un file
+          </button>
+          <button
             disabled={!tuffi.length}
-            onClick={async () =>
-              scarica(
-                new Blob([JSON.stringify({ versione: 1, esportatoIl: new Date().toISOString(), tuffi: await db.tuffi.toArray() })], { type: 'application/json' }),
-                `cronometro-apnea-backup-${oggi()}.json`,
-              )
-            }
+            onClick={svuota}
+            className="rounded-lg bg-white px-3 py-2 text-rose-600 shadow-sm ring-1 ring-rose-200 disabled:opacity-40"
+          >
+            Svuota archivio
+          </button>
+          <button
+            disabled={!tuffi.length}
+            onClick={scaricaBackup}
             className="rounded-lg bg-white px-3 py-2 text-slate-600 shadow-sm ring-1 ring-slate-200 disabled:opacity-40"
           >
             Backup (JSON)
@@ -121,11 +159,13 @@ export default function Archivio() {
           </button>
         </div>
         <p className="mt-2 text-xs text-slate-500">
-          L'import accetta sia il vecchio Training Database (colonne 25, 25v, 50…) sia i file esportati da qui. I tuffi già presenti non vengono duplicati.
-          I dati restano su questo dispositivo: fai un export ogni tanto.
+          <b>Importa Excel</b> aggiunge i tuffi nuovi e, per quelli già presenti, applica le modifiche fatte nel file (specialità, attrezzo, note…).
+          Se nel file hai cambiato data, atleta, distanza o tempi, usa <b>Sostituisci con un file</b>: l'archivio viene rimpiazzato dal file.
+          Accetta sia il vecchio Training Database sia i file esportati da qui. I dati restano su questo dispositivo: fai un export ogni tanto.
         </p>
         {msg && <p className="mt-2 rounded bg-sky-50 p-2 text-sm text-sky-900">{msg}</p>}
-        <input ref={fileExcel} type="file" accept=".xlsx" hidden onChange={(e) => e.target.files?.[0] && importaXlsx(e.target.files[0]).finally(() => (e.target.value = ''))} />
+        <input ref={fileExcel} type="file" accept=".xlsx" hidden onChange={(e) => e.target.files?.[0] && importaXlsx(e.target.files[0], false).finally(() => (e.target.value = ''))} />
+        <input ref={fileSostituisci} type="file" accept=".xlsx" hidden onChange={(e) => e.target.files?.[0] && importaXlsx(e.target.files[0], true).finally(() => (e.target.value = ''))} />
         <input ref={fileJson} type="file" accept=".json" hidden onChange={(e) => e.target.files?.[0] && ripristina(e.target.files[0]).finally(() => (e.target.value = ''))} />
       </Card>
 

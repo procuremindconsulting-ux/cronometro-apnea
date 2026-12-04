@@ -52,6 +52,8 @@ function disciplina(v: unknown): Disciplina {
 export interface EsitoImport {
   tuffi: Tuffo[]
   scartate: number
+  /** campi presenti come colonne nel file: solo questi possono sovrascrivere i tuffi già in archivio */
+  campi: Set<'disciplina' | 'attrezzo' | 'note' | 'numero' | 'uscita' | 'vasca'>
 }
 
 /**
@@ -64,6 +66,7 @@ export async function importaExcel(file: ArrayBuffer): Promise<EsitoImport> {
   await wb.xlsx.load(file)
   const tuffi: Tuffo[] = []
   let scartate = 0
+  const campi: EsitoImport['campi'] = new Set()
   const adesso = new Date().toISOString()
 
   wb.eachSheet((ws) => {
@@ -82,6 +85,12 @@ export async function importaExcel(file: ArrayBuffer): Promise<EsitoImport> {
     const h: string[] = header
     const col = (nome: string) => h.indexOf(nome)
     const nuovo = h.includes('N1')
+    if (h.includes('Specialità')) campi.add('disciplina')
+    if (h.includes('Attrezzo')) campi.add('attrezzo')
+    if (h.includes('Note')) campi.add('note')
+    if (h.includes('Apnea #')) campi.add('numero')
+    if (h.includes('Uscita (s)') || !nuovo) campi.add('uscita')
+    if (h.includes('Vasca (m)')) campi.add('vasca')
 
     ws.eachRow((row, r) => {
       if (r <= headerRow) return
@@ -166,7 +175,7 @@ export async function importaExcel(file: ArrayBuffer): Promise<EsitoImport> {
       })
     })
   })
-  return { tuffi, scartate }
+  return { tuffi, scartate, campi }
 }
 
 const STILE_HEADER: Partial<ExcelJS.Style> = {
