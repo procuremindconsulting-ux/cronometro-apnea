@@ -3,9 +3,21 @@ import type { Disciplina, Tuffo } from './db'
 import { analizza, statistiche } from './stats'
 import { r2 } from './format'
 
-async function carica() {
-  const mod = await import('exceljs')
-  return (mod.default ?? mod) as typeof ExcelJS
+export async function carica() {
+  try {
+    const mod = await import('exceljs')
+    return (mod.default ?? mod) as typeof ExcelJS
+  } catch (e) {
+    // dopo un aggiornamento dell'app la pagina aperta cerca file che non esistono più:
+    // si ricarica una volta sulla versione nuova (i cronometri in corso sono salvati e non si perdono)
+    const ultimo = Number(sessionStorage.getItem('ricaricaExcel') ?? 0)
+    if (Date.now() - ultimo > 60_000) {
+      sessionStorage.setItem('ricaricaExcel', String(Date.now()))
+      location.reload()
+      throw new Error("L'app è stata aggiornata e si sta ricaricando: ripeti l'operazione.")
+    }
+    throw e
+  }
 }
 
 function valore(c: ExcelJS.CellValue): unknown {
