@@ -1,0 +1,48 @@
+import { useState } from 'react'
+import Cronometri from './pages/Cronometri'
+import Statistiche from './pages/Statistiche'
+import Archivio from './pages/Archivio'
+
+const TABS = [
+  { id: 'crono', label: 'Cronometri', icona: '⏱' },
+  { id: 'stat', label: 'Statistiche', icona: '📈' },
+  { id: 'arch', label: 'Archivio', icona: '🗂' },
+] as const
+type Tab = (typeof TABS)[number]['id']
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>(() => (localStorage.getItem('tab') as Tab) || 'crono')
+  const vai = (t: Tab) => {
+    setTab(t)
+    localStorage.setItem('tab', t)
+    window.scrollTo(0, 0)
+  }
+  return (
+    <div className="mx-auto min-h-full max-w-3xl px-3 pt-3 pb-24">
+      <header className="mb-3 flex items-center justify-between">
+        <h1 className="text-lg font-bold text-sky-900">Cronometro Apnea</h1>
+        <span className="text-xs text-slate-500">{TABS.find((t) => t.id === tab)?.label}</span>
+      </header>
+      {/* i cronometri restano montati per non perdere il ticking quando si cambia scheda */}
+      <div hidden={tab !== 'crono'}>
+        <Cronometri />
+      </div>
+      {tab === 'stat' && <Statistiche />}
+      {tab === 'arch' && <Archivio />}
+      <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+        <div className="mx-auto flex max-w-3xl">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => vai(t.id)}
+              className={`flex flex-1 flex-col items-center py-2 text-xs font-semibold ${tab === t.id ? 'text-sky-700' : 'text-slate-500'}`}
+            >
+              <span className="text-xl leading-none">{t.icona}</span>
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </nav>
+    </div>
+  )
+}
