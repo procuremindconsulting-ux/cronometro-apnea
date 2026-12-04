@@ -19,14 +19,19 @@ function scarica(blob: Blob, nome: string) {
 
 /** Aggiunge i tuffi nuovi; per quelli già presenti completa attrezzo/specialità se mancanti o diversi nel file. */
 async function aggiungiSenzaDoppioni(nuovi: Tuffo[]) {
-  const esistenti = new Map((await db.tuffi.toArray()).map((t) => [firma(t), t]))
+  // più tuffi possono avere la stessa firma (es. ripetute 25 m con tempi quasi uguali):
+  // ogni riga del file si abbina a un solo tuffo esistente, preferendo quello con i tempi identici
+  const esistenti = new Map<string, Tuffo[]>()
+  for (const t of await db.tuffi.toArray()) esistenti.set(firma(t), [...(esistenti.get(firma(t)) ?? []), t])
+  const tempi = (t: Tuffo) => t.nuoto.map((n) => n.toFixed(2)).join(',')
   const daAggiungere: Tuffo[] = []
   let aggiornati = 0
   for (const { id: _id, ...t } of nuovi) {
-    const e = esistenti.get(firma(t))
+    const candidati = esistenti.get(firma(t)) ?? []
+    const i = Math.max(0, candidati.findIndex((c) => tempi(c) === tempi(t)))
+    const e = candidati.splice(i, 1)[0]
     if (!e) {
       daAggiungere.push(t)
-      esistenti.set(firma(t), t)
       continue
     }
     const modifiche: Partial<Tuffo> = {}
