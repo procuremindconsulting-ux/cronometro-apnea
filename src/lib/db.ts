@@ -21,6 +21,16 @@ export interface Tuffo {
   /** modello di pinna / monopinna (es. "C4 250 Carbon") */
   attrezzo?: string
   creatoIl: string
+  /** identificativo stabile tra dispositivi (sincronizzazione) */
+  uid?: string
+  /** ultima modifica (ISO): in caso di conflitto vince la più recente */
+  aggiornatoIl?: string
+}
+
+/** Tuffo eliminato: serve a propagare l'eliminazione agli altri dispositivi. */
+export interface Eliminato {
+  uid: string
+  quando: string
 }
 
 export interface Atleta {
@@ -28,6 +38,7 @@ export interface Atleta {
   nome: string
   /** posizione tra i preferiti (1 = primo); assente = non preferito */
   preferito?: number
+  aggiornatoIl?: string
 }
 
 const PREFERITI_INIZIALI = ['Simone', 'Mathias', 'Elisa', 'Cristian', 'Gabriele']
@@ -35,7 +46,16 @@ const PREFERITI_INIZIALI = ['Simone', 'Mathias', 'Elisa', 'Cristian', 'Gabriele'
 const db = new Dexie('cronometro-apnea') as Dexie & {
   tuffi: EntityTable<Tuffo, 'id'>
   atleti: EntityTable<Atleta, 'id'>
+  eliminati: EntityTable<Eliminato, 'uid'>
 }
+
+export const nuovoUid = () =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+
+/** Transazioni marcate così (dalla sincronizzazione) non aggiornano la data di modifica. */
+export const MARCA_SYNC = '__sync'
 
 db.version(1).stores({
   tuffi: '++id, data, atleta, disciplina, vasca',
@@ -60,6 +80,43 @@ db.version(2)
       else await atleti.add({ nome: n, preferito: i + 1 })
     }
   })
+
+db.version(3)
+  .stores({
+    tuffi: '++id, uid, data, atleta, disciplina, vasca, attrezzo',
+    atleti: '++id, &nome',
+    eliminati: '&uid',
+  })
+  .upgrade(async (tx) => {
+    await tx.table<Tuffo>('tuffi').toCollection().modify((t) => {
+      t.uid ??= nuovoUid()
+      t.aggiornatoIl ??= t.creatoIl
+    })
+    await tx.table<Atleta>('atleti').toCollection().modify((a) => {
+      a.aggiornatoIl ??= new Date(0).toISOString()
+    })
+  })
+
+// ogni scrittura locale riceve uid e data di modifica; quelle della sincronizzazione restano com'erano
+const daSync = (tx: unknown) => !!(tx as Record<string, unknown> | undefined)?.[MARCA_SYNC]
+db.tuffi.hook('creating', (_pk, obj, tx) => {
+  obj.uid ??= nuovoUid()
+  if (!daSync(tx) || !obj.aggiornatoIl) obj.aggiornatoIl = new Date().toISOString()
+})
+db.tuffi.hook('updating', (_mods, _pk, _obj, tx) => (daSync(tx) ? undefined : { aggiornatoIl: new Date().toISOString() }))
+db.atleti.hook('creating', (_pk, obj, tx) => {
+  if (!daSync(tx) || !obj.aggiornatoIl) obj.aggiornatoIl = new Date().toISOString()
+})
+db.atleti.hook('updating', (_mods, _pk, _obj, tx) => (daSync(tx) ? undefined : { aggiornatoIl: new Date().toISOString() }))
+
+/** Elimina tuffi lasciando traccia, così l'eliminazione arriva anche agli altri dispositivi. */
+export async function eliminaTuffi(tuffi: Tuffo[]) {
+  const quando = new Date().toISOString()
+  await db.transaction('rw', db.tuffi, db.eliminati, async () => {
+    await db.eliminati.bulkPut(tuffi.filter((t) => t.uid).map((t) => ({ uid: t.uid!, quando })))
+    await db.tuffi.bulkDelete(tuffi.map((t) => t.id!))
+  })
+}
 
 // su un'installazione nuova (nessun dato) i preferiti iniziali vengono creati qui
 db.on('populate', (tx) => {

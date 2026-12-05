@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import db, { assicuraAtleta, DISCIPLINE, impostaPreferito, ordinaNomi, type Disciplina, type Tuffo } from '../lib/db'
+import db, { assicuraAtleta, DISCIPLINE, eliminaTuffi, impostaPreferito, ordinaNomi, type Disciplina, type Tuffo } from '../lib/db'
 import { esportaExcel, importaExcel } from '../lib/excel'
 import { oggi } from '../lib/format'
 import { Card, ElencoTuffi, Vuoto } from './Statistiche'
+import { ImpostazioniSync } from '../components/Sync'
 
 // tempi arrotondati al decimo: l'export Excel arrotonda al centesimo e non deve creare doppioni
 const firma = (t: Tuffo) => `${t.data}|${t.atleta.toLowerCase()}|${t.distanza}|${t.nuoto.map((n) => n.toFixed(1)).join(',')}`
@@ -94,7 +95,7 @@ export default function Archivio() {
         const n = await db.tuffi.count()
         if (!confirm(`Sostituire i ${n} tuffi in archivio con i ${letti.length} del file?\nPrima viene scaricato un backup.`)) return
         await scaricaBackup()
-        await db.tuffi.clear()
+        await eliminaTuffi(await db.tuffi.toArray())
       }
       const r = await importa(letti, campi)
       setMsg(`${sostituisci ? 'Archivio sostituito: ' : ''}${esito(r)}${scartate ? `, ${scartate} righe saltate (senza data o atleta)` : ''}.`)
@@ -116,12 +117,13 @@ export default function Archivio() {
     const n = await db.tuffi.count()
     if (!confirm(`Eliminare tutti i ${n} tuffi dell'archivio?\nPrima viene scaricato un backup. Atleti e preferiti restano.`)) return
     await scaricaBackup()
-    await db.tuffi.clear()
+    await eliminaTuffi(await db.tuffi.toArray())
     setMsg(`Archivio svuotato (${n} tuffi eliminati). Il backup è nei download.`)
   }
 
   return (
     <div className="space-y-3">
+      <ImpostazioniSync />
       <Card titolo="Esporta / importa">
         <div className="grid grid-cols-2 gap-2 text-sm">
           <button
@@ -161,7 +163,7 @@ export default function Archivio() {
         <p className="mt-2 text-xs text-slate-500">
           <b>Importa Excel</b> aggiunge i tuffi nuovi e, per quelli già presenti, applica le modifiche fatte nel file (specialità, attrezzo, note…).
           Se nel file hai cambiato data, atleta, distanza o tempi, usa <b>Sostituisci con un file</b>: l'archivio viene rimpiazzato dal file.
-          Accetta sia il vecchio Training Database sia i file esportati da qui. I dati restano su questo dispositivo: fai un export ogni tanto.
+          Accetta sia il vecchio Training Database sia i file esportati da qui. Senza sincronizzazione i dati restano solo su questo dispositivo: in quel caso fai un export ogni tanto.
         </p>
         {msg && <p className="mt-2 rounded bg-sky-50 p-2 text-sm text-sky-900">{msg}</p>}
         <input ref={fileExcel} type="file" accept=".xlsx" hidden onChange={(e) => e.target.files?.[0] && importaXlsx(e.target.files[0], false).finally(() => (e.target.value = ''))} />
@@ -270,7 +272,7 @@ function Modifica({ tuffo, attrezzi, onChiudi }: { tuffo: Tuffo; attrezzi: strin
           <button
             onClick={async () => {
               if (confirm('Eliminare definitivamente questo tuffo?')) {
-                await db.tuffi.delete(t.id!)
+                await eliminaTuffi([t])
                 onChiudi()
               }
             }}

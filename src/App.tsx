@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Cronometri from './pages/Cronometri'
 import Statistiche from './pages/Statistiche'
 import Archivio from './pages/Archivio'
+import { BadgeSync } from './components/Sync'
 
 const TABS = [
   { id: 'crono', label: 'Cronometri', icona: '⏱' },
@@ -21,7 +22,12 @@ export default function App() {
     <div className="mx-auto min-h-full max-w-3xl px-3 pt-3 pb-24">
       <header className="mb-3 flex items-center justify-between">
         <h1 className="text-lg font-bold text-sky-900">Cronometro Apnea</h1>
-        <span className="text-xs text-slate-500">{TABS.find((t) => t.id === tab)?.label}</span>
+        <BadgeSync
+          onClick={() => {
+            vai('arch')
+            setTimeout(() => document.getElementById('sync')?.scrollIntoView({ behavior: 'smooth' }), 50)
+          }}
+        />
       </header>
       {/* i cronometri restano montati per non perdere il ticking quando si cambia scheda */}
       <div hidden={tab !== 'crono'}>
