@@ -23,7 +23,7 @@ export function BadgeSync({ onClick }: { onClick: () => void }) {
   const s = useStatoSync()
   const st = STILE[s.fase]
   return (
-    <button onClick={onClick} title={s.messaggio} className="flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-xs text-slate-600 shadow-sm">
+    <button onClick={onClick} title={s.messaggio} className="flex items-center gap-1.5 rounded-full bg-card px-2.5 py-1 text-xs text-slate-600">
       <span className={`h-2.5 w-2.5 rounded-full ${st.pallino}`} />
       {st.testo}
     </button>
@@ -40,7 +40,7 @@ export function ImpostazioniSync() {
   const st = STILE[s.fase]
 
   return (
-    <div className="rounded-xl bg-white p-3 shadow-sm" id="sync">
+    <div className="rounded-xl bg-card p-3 ring-1 ring-slate-200" id="sync">
       <div className="mb-2 flex items-center justify-between">
         <div className="text-sm font-semibold text-slate-700">Sincronizzazione GitHub</div>
         <span className="flex items-center gap-1.5 text-xs text-slate-600">

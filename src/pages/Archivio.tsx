@@ -133,30 +133,30 @@ export default function Archivio() {
           >
             Esporta Excel
           </button>
-          <button onClick={() => fileExcel.current?.click()} className="rounded-lg bg-white px-3 py-2.5 font-semibold shadow-sm ring-1 ring-slate-200">
+          <button onClick={() => fileExcel.current?.click()} className="rounded-lg bg-card px-3 py-2.5 font-semibold ring-1 ring-slate-200">
             Importa Excel
           </button>
           <button
             onClick={() => fileSostituisci.current?.click()}
-            className="rounded-lg bg-white px-3 py-2 text-slate-700 shadow-sm ring-1 ring-amber-300"
+            className="rounded-lg bg-card px-3 py-2 text-slate-700 ring-1 ring-amber-300"
           >
             Sostituisci con un file
           </button>
           <button
             disabled={!tuffi.length}
             onClick={svuota}
-            className="rounded-lg bg-white px-3 py-2 text-rose-600 shadow-sm ring-1 ring-rose-200 disabled:opacity-40"
+            className="rounded-lg bg-card px-3 py-2 text-rose-600 ring-1 ring-rose-200 disabled:opacity-40"
           >
             Svuota archivio
           </button>
           <button
             disabled={!tuffi.length}
             onClick={scaricaBackup}
-            className="rounded-lg bg-white px-3 py-2 text-slate-600 shadow-sm ring-1 ring-slate-200 disabled:opacity-40"
+            className="rounded-lg bg-card px-3 py-2 text-slate-600 ring-1 ring-slate-200 disabled:opacity-40"
           >
             Backup (JSON)
           </button>
-          <button onClick={() => fileJson.current?.click()} className="rounded-lg bg-white px-3 py-2 text-slate-600 shadow-sm ring-1 ring-slate-200">
+          <button onClick={() => fileJson.current?.click()} className="rounded-lg bg-card px-3 py-2 text-slate-600 ring-1 ring-slate-200">
             Ripristina backup
           </button>
         </div>
@@ -213,7 +213,7 @@ function Modifica({ tuffo, attrezzi, onChiudi }: { tuffo: Tuffo; attrezzi: strin
   const campo = 'w-full rounded-lg border border-slate-300 px-2 py-1.5'
   return (
     <div className="fixed inset-0 z-20 flex items-end justify-center bg-black/40 sm:items-center" onClick={onChiudi}>
-      <div className="w-full max-w-md space-y-2 rounded-t-2xl bg-white p-4 sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-md space-y-2 rounded-t-2xl bg-card p-4 sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="font-semibold">Modifica tuffo</div>
         <div className="grid grid-cols-2 gap-2 text-sm">
           <label className="col-span-2">

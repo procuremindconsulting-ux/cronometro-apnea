@@ -97,7 +97,7 @@ export default function Cronometri() {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <div className="flex rounded-lg bg-white p-1 shadow-sm">
+        <div className="flex rounded-lg bg-card p-1">
           {([25, 50] as const).map((v) => (
             <button
               key={v}
@@ -113,7 +113,7 @@ export default function Cronometri() {
         <button
           disabled={cronos.length >= MAX}
           onClick={() => setCronos((cs) => [...cs, nuovo(cs[cs.length - 1]?.disciplina)])}
-          className="rounded-lg bg-sky-700 px-3 py-2 text-sm font-semibold text-white shadow-sm disabled:opacity-40"
+          className="rounded-lg bg-sky-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
         >
           + Cronometro
         </button>
@@ -153,7 +153,77 @@ export default function Cronometri() {
   )
 }
 
-const COLORI = ['border-sky-500', 'border-emerald-500', 'border-amber-500', 'border-fuchsia-500', 'border-rose-500']
+const COLORI = ['border-[#ff5a1f]', 'border-[#f5a623]', 'border-[#38bdf8]', 'border-[#a78bfa]', 'border-[#a3e635]']
+
+/** Tempo in stile cronografo: minuti spenti se zero, secondi in arancione, decimi piccoli. */
+function Cifre({ sec, attivo = true, className = '' }: { sec: number; attivo?: boolean; className?: string }) {
+  const m = Math.floor(sec / 60)
+  const resto = sec - m * 60
+  const s = Math.floor(resto)
+  const d = Math.floor((resto - s) * 10)
+  const acceso = attivo ? 'text-sky-700' : 'text-slate-400'
+  return (
+    <span className={`cifre leading-none ${className}`}>
+      <span className={m > 0 && attivo ? 'text-slate-800' : 'text-slate-400'}>{String(m).padStart(2, '0')}:</span>
+      <span className={acceso}>{String(s).padStart(2, '0')}</span>
+      <span className={`text-[0.55em] ${acceso}`}>.{d}</span>
+    </span>
+  )
+}
+
+/** Quadrante: tacche dei secondi, arco arancione sul minuto in corso, pallini ambra ai tocchi a muro. */
+function Quadrante({ sec, tocchi, attivo }: { sec: number; tocchi: number[]; attivo: boolean }) {
+  const R = 25
+  const C = 2 * Math.PI * R
+  const frazione = (sec % 60) / 60
+  const punto = (t: number) => {
+    const a = ((t % 60) / 60) * 2 * Math.PI - Math.PI / 2
+    return { x: 32 + R * Math.cos(a), y: 32 + R * Math.sin(a) }
+  }
+  return (
+    <svg viewBox="0 0 64 64" className="h-16 w-16 shrink-0" aria-hidden>
+      {Array.from({ length: 60 }, (_, i) => {
+        const a = (i / 60) * 2 * Math.PI
+        const lungo = i % 5 === 0
+        const r1 = 31
+        const r2 = lungo ? 27.5 : 29.5
+        return (
+          <line
+            key={i}
+            x1={32 + r1 * Math.sin(a)}
+            y1={32 - r1 * Math.cos(a)}
+            x2={32 + r2 * Math.sin(a)}
+            y2={32 - r2 * Math.cos(a)}
+            stroke={lungo ? '#8a817a' : '#4b4440'}
+            strokeWidth={lungo ? 1.2 : 0.8}
+          />
+        )
+      })}
+      <circle cx="32" cy="32" r={R} fill="none" stroke="#2f2a27" strokeWidth="3" />
+      {attivo && (
+        <circle
+          cx="32"
+          cy="32"
+          r={R}
+          fill="none"
+          stroke="#ff5a1f"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeDasharray={`${frazione * C} ${C}`}
+          transform="rotate(-90 32 32)"
+        />
+      )}
+      {tocchi.map((t, i) => {
+        const p = punto(t)
+        return <circle key={i} cx={p.x} cy={p.y} r="2.6" fill="#f5a623" stroke="#231f1d" strokeWidth="1" />
+      })}
+      <circle cx="32" cy="32" r="15" fill="#1a1716" stroke={attivo ? '#ff5a1f' : '#3c3632'} strokeWidth="2.5" />
+      <text x="32" y="36" textAnchor="middle" fontSize="11" fontWeight="300" fill={attivo ? '#f4efea' : '#6f6761'}>
+        {Math.floor(sec / 60)}′
+      </text>
+    </svg>
+  )
+}
 
 function Scheda({
   c,
@@ -193,7 +263,7 @@ function Scheda({
   }
 
   return (
-    <div className={`rounded-xl border-l-8 bg-white p-3 shadow-sm ${COLORI[indice % COLORI.length]}`}>
+    <div className={`rounded-xl border-l-4 border-y border-r border-y-slate-200 border-r-slate-200 bg-card p-3 ${COLORI[indice % COLORI.length]}`}>
       <div className="flex items-center gap-2">
         <input
           list="atleti"
@@ -235,16 +305,23 @@ function Scheda({
         className="mt-1.5 w-full rounded-lg border border-slate-200 px-2 py-1 text-sm text-teal-900"
       />
 
-      <div className="mt-2 flex items-end justify-between">
-        <div className="font-mono text-4xl font-bold tabular-nums tracking-tight">{tempo(totale)}</div>
-        <div className="text-right text-xs text-slate-500">
-          {fase === 'nuoto' && <div>vasca {tocchi + 1}</div>}
-          {fase === 'virata' && <div>virata {tocchi}</div>}
-          {(fase === 'nuoto' || fase === 'virata') && (
-            <div className="font-mono text-xl font-semibold text-slate-700 tabular-nums">{tempo(parziale)}</div>
-          )}
-          {fase !== 'pronto' && <div>{tocchi * vasca} m</div>}
+      <div className="mt-2 flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <Cifre sec={totale} attivo={fase !== 'pronto'} className="text-[2.9rem]" />
+          <div className="mt-1 flex items-baseline gap-2 text-[11px] uppercase tracking-wide text-slate-500">
+            {fase === 'nuoto' && <span className="text-sky-700">Vasca {tocchi + 1}</span>}
+            {fase === 'virata' && <span className="text-amber-500">Virata {tocchi}</span>}
+            {fase === 'finito' && <span>Fine</span>}
+            {fase === 'pronto' && <span>Pronto</span>}
+            {(fase === 'nuoto' || fase === 'virata') && <Cifre sec={parziale} className="text-lg normal-case" />}
+            {fase !== 'pronto' && <span className="ml-auto normal-case">{tocchi * vasca} m</span>}
+          </div>
         </div>
+        <Quadrante
+          sec={totale}
+          attivo={fase === 'nuoto' || fase === 'virata'}
+          tocchi={c.start != null ? c.taps.filter((_, i) => i % 2 === 0).map((t) => (t - c.start!) / 1000) : []}
+        />
       </div>
 
       {seg && (seg.nuoto.length > 1 || seg.virate.length > 0 || fase === 'finito') && (
@@ -254,11 +331,11 @@ function Scheda({
             if (inCorso) return null
             return (
               <span key={i} className="contents">
-                <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-sky-900">
+                <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-sky-900">
                   {(i + 1) * vasca}: {tempo(n)}
                 </span>
                 {seg.virate[i] != null && !(fase === 'virata' && i === seg.virate.length) && (
-                  <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-amber-900">v {tempo(seg.virate[i])}</span>
+                  <span className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-amber-900">v {tempo(seg.virate[i])}</span>
                 )}
               </span>
             )
@@ -270,29 +347,29 @@ function Scheda({
       )}
 
       {fase !== 'finito' ? (
-        <div className="mt-2 flex gap-2">
+        <div className="mt-3 flex gap-1.5">
           <button
             onClick={tap}
             disabled={fase === 'pronto' && !nomeOk}
-            className={`h-16 flex-1 rounded-xl text-xl font-bold text-white shadow active:scale-[0.98] disabled:opacity-40 ${
-              fase === 'pronto' ? 'bg-emerald-600' : fase === 'nuoto' ? 'bg-sky-700' : 'bg-amber-500'
+            className={`taglio-dx h-16 flex-1 pr-5 text-xl font-bold tracking-wider active:brightness-110 disabled:opacity-35 ${
+              fase === 'nuoto' ? 'bg-amber-500 text-[#1b1512]' : 'bg-sky-700 text-white'
             }`}
           >
-            {fase === 'pronto' ? (nomeOk ? 'PARTENZA' : 'Inserisci il nome') : fase === 'nuoto' ? 'MURO' : 'RIPARTENZA'}
+            {fase === 'pronto' ? (nomeOk ? '▶ PARTENZA' : 'Inserisci il nome') : fase === 'nuoto' ? '⚑ MURO' : '↻ RIPARTENZA'}
           </button>
           {fase !== 'pronto' && (
-            <div className="flex flex-col gap-1">
+            <div className="flex w-24 flex-col gap-1">
               <button
                 onClick={() => onChange((x) => ({ ...x, stop: Date.now() }))}
-                className="h-10 rounded-lg bg-rose-600 px-4 text-sm font-bold text-white"
+                className="taglio-sx h-11 bg-slate-300 pl-4 text-sm font-bold tracking-wider text-rose-600"
               >
-                STOP
+                ■ STOP
               </button>
               <button
                 onClick={() =>
                   onChange((x) => (x.taps.length ? { ...x, taps: x.taps.slice(0, -1) } : { ...x, start: null }))
                 }
-                className="h-5 text-xs text-slate-500 underline"
+                className="h-4 text-right text-[11px] text-slate-500 underline"
               >
                 annulla tap
               </button>
@@ -346,7 +423,7 @@ function Conclusione({
           <button
             key={o}
             onClick={() => setDistanza(o)}
-            className={`rounded-lg px-2.5 py-1.5 text-sm font-semibold ${distanza === o ? 'bg-sky-700 text-white' : 'bg-white shadow-sm'}`}
+            className={`rounded-lg px-2.5 py-1.5 text-sm font-semibold ${distanza === o ? 'bg-sky-700 text-white' : 'bg-card ring-1 ring-slate-200'}`}
           >
             {o} m{!aMuro && i === 0 ? ' (a muro)' : ''}
           </button>
@@ -376,12 +453,12 @@ function Conclusione({
         >
           Salva
         </button>
-        <button onClick={onRiprendi} className="h-11 rounded-lg bg-white px-3 text-sm shadow-sm">
+        <button onClick={onRiprendi} className="h-11 rounded-lg bg-card px-3 text-sm">
           Riprendi
         </button>
         <button
           onClick={() => confirm('Scartare questo tuffo?') && onScarta()}
-          className="h-11 rounded-lg bg-white px-3 text-sm text-rose-600 shadow-sm"
+          className="h-11 rounded-lg bg-card px-3 text-sm text-rose-600"
         >
           Scarta
         </button>

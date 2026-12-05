@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import db, { DISCIPLINE, ordinaNomi, type Tuffo } from '../lib/db'
 import { analizza, statistiche } from '../lib/stats'
-import { dataIt, num, perc, tempo } from '../lib/format'
+import { dataIt, num, oggi, perc, tempo } from '../lib/format'
+import { creaPdf } from '../lib/pdf'
 
 type Periodo = 'tutto' | '90' | '30'
 
@@ -51,7 +53,7 @@ export default function Statistiche() {
           <button
             key={n}
             onClick={() => setAtleta(n)}
-            className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-semibold ${atleta === n ? 'bg-sky-700 text-white' : 'bg-white shadow-sm'}`}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-semibold ${atleta === n ? 'bg-sky-700 text-white' : 'bg-card ring-1 ring-slate-200'}`}
           >
             {preferiti.has(n.toLowerCase()) && '★ '}
             {n}
@@ -74,7 +76,7 @@ export default function Statistiche() {
             <button
               key={a}
               onClick={() => setAttrezzo(a)}
-              className={`shrink-0 rounded-lg px-2.5 py-1 ${attrezzo === a ? 'bg-teal-700 text-white' : 'bg-white text-slate-600 shadow-sm'}`}
+              className={`shrink-0 rounded-lg px-2.5 py-1 ${attrezzo === a ? 'bg-teal-700 text-white' : 'bg-card text-slate-600'}`}
             >
               {a === 'Tutti' ? 'Tutti gli attrezzi' : a}
             </button>
@@ -86,86 +88,15 @@ export default function Statistiche() {
         <Vuoto testo="Nessun tuffo con questi filtri." />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Kpi titolo="Tuffi" valore={String(s.tuffi)} sotto={`${s.giornate} giornate · ${s.metriTotali} m`} />
-            <Kpi titolo="Distanza max" valore={`${s.distanzaMax} m`} sotto={`media ${num(s.distanzaMedia, 0)} m`} />
-            <Kpi titolo="Durata max" valore={tempo(s.durataMax)} sotto={`media ${tempo(s.durataMedia)}`} />
-            <Kpi titolo={`Passo medio ${vasca} m`} valore={`${tempo(s.passoMedio, 2)} s`} sotto={`migliore ${tempo(s.passoMigliore)}`} />
-            <Kpi titolo="Virata media" valore={`${tempo(s.viratamedia, 2)} s`} sotto={`migliore ${tempo(s.virataMigliore)}`} />
-            <Kpi titolo="Vel. lorda" valore={`${num(s.velLorda)} m/s`} sotto={`max ${num(s.velLordaMax)} · con virate`} />
-            <Kpi titolo="Vel. netta" valore={`${num(s.velNetta)} m/s`} sotto="solo nuoto, senza virate" />
-            <Kpi titolo="Tempo in virata" valore={perc(s.quotaVirate)} sotto="del tempo totale" />
-            <Kpi
-              titolo="Regolarità"
-              valore={perc(s.regolarita)}
-              sotto="variazione tra vasche (più basso = costante)"
-            />
-            <Kpi
-              titolo="Calo nel tuffo"
-              valore={isFinite(s.calo) ? `${s.calo > 0 ? '+' : ''}${num(s.calo, 1)} s` : '–'}
-              sotto="ultima vasca − prima vasca"
-            />
-          </div>
-
-          {attrezzi.length > 1 && <ConfrontoAttrezzi tuffi={dellAtleta} />}
-
-          <Card titolo="Stima tempi (passo + virata medi)">
-            <div className="grid grid-cols-4 gap-2 text-center">
-              {[50, 100, 150, 200].map((m) => (
-                <div key={m}>
-                  <div className="text-xs text-slate-500">{m} m</div>
-                  <div className="font-mono text-lg font-semibold">{tempo(s.proiezione(m))}</div>
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          {s.perVasca.length > 1 && (
-            <Card titolo="Tempo medio per vasca (1ª, 2ª, …)">
-              <ResponsiveContainer width="100%" height={180}>
-                <BarChart data={s.perVasca.map((p) => ({ ...p, nome: `${p.vasca * vasca}` }))}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="nome" fontSize={11} />
-                  <YAxis fontSize={11} domain={['dataMin - 1', 'dataMax + 1']} tickFormatter={(v) => Number(v).toFixed(0)} width={30} />
-                  <Tooltip formatter={(v) => [`${Number(v).toFixed(2)} s`, 'tempo medio']} labelFormatter={(l) => `vasca fino a ${l} m`} />
-                  <Bar dataKey="media" fill="#0369a1" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </Card>
-          )}
-
-          {s.perVirata.length > 1 && (
-            <Card titolo="Tempo medio per virata">
-              <ResponsiveContainer width="100%" height={150}>
-                <BarChart data={s.perVirata.map((p) => ({ ...p, nome: `${p.virata * vasca} m` }))}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="nome" fontSize={11} />
-                  <YAxis fontSize={11} width={30} />
-                  <Tooltip formatter={(v) => [`${Number(v).toFixed(2)} s`, 'virata media']} />
-                  <Bar dataKey="media" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </Card>
-          )}
-
-          {s.andamento.length > 1 && (
-            <Card titolo="Andamento velocità (media per giornata, m/s)">
-              <ResponsiveContainer width="100%" height={200}>
-                <LineChart data={s.andamento.map((a) => ({ ...a, giorno: dataIt(a.data).slice(0, 5) }))}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="giorno" fontSize={11} />
-                  <YAxis fontSize={11} width={34} domain={['auto', 'auto']} tickFormatter={(v) => Number(v).toFixed(2)} />
-                  <Tooltip formatter={(v, n) => [`${Number(v).toFixed(2)} m/s`, n === 'velLorda' ? 'lorda' : 'netta']} />
-                  <Line dataKey="velLorda" stroke="#0369a1" strokeWidth={2} dot />
-                  <Line dataKey="velNetta" stroke="#10b981" strokeWidth={2} dot />
-                </LineChart>
-              </ResponsiveContainer>
-              <div className="flex gap-4 text-xs text-slate-500">
-                <span><span className="text-sky-700">●</span> lorda (con virate)</span>
-                <span><span className="text-emerald-500">●</span> netta (solo nuoto)</span>
-              </div>
-            </Card>
-          )}
+          <EsportaPdf
+            atleta={atleta}
+            filtri={[`Vasca ${vasca} m`, disc === 'Tutte' ? 'tutte le specialità' : disc, attrezzo === 'Tutti' ? 'tutti gli attrezzi' : attrezzo, periodo === 'tutto' ? 'tutto lo storico' : `ultimi ${periodo} giorni`]}
+            s={s}
+            vasca={vasca}
+            tuffiAtleta={dellAtleta}
+            confrontoAttrezzi={attrezzi.length > 1}
+          />
+          <Blocchi s={s} vasca={vasca} tuffiAtleta={dellAtleta} confrontoAttrezzi={attrezzi.length > 1} />
 
           <Card titolo="Ultimi tuffi">
             <ElencoTuffi tuffi={[...filtrati].sort((a, b) => b.data.localeCompare(a.data) || (b.numero ?? 0) - (a.numero ?? 0)).slice(0, 15)} />
@@ -177,6 +108,245 @@ export default function Statistiche() {
     </div>
   )
 }
+
+/**
+ * Le sezioni delle statistiche di un atleta: usate nella pagina e, in versione chiara e senza animazioni, nel PDF.
+ * Ogni sezione è marcata data-pdf, così il PDF la impagina senza tagliarla a metà.
+ */
+export function Blocchi({
+  s,
+  vasca,
+  tuffiAtleta,
+  confrontoAttrezzi,
+  pdf = false,
+}: {
+  s: NonNullable<ReturnType<typeof statistiche>>
+  vasca: number
+  tuffiAtleta: Tuffo[]
+  confrontoAttrezzi: boolean
+  pdf?: boolean
+}) {
+  const griglia = pdf ? '#e3ddd8' : '#3c3632'
+  const assi = { fontSize: 11, tick: { fill: pdf ? '#776e67' : '#978e87' }, stroke: griglia }
+  const tooltip = { contentStyle: { background: '#231f1d', border: '1px solid #3c3632', borderRadius: 8, color: '#f4efea' }, cursor: { fill: '#ffffff10' } }
+  const anim = !pdf
+  return (
+    <>
+      <div data-pdf className={`grid gap-2 ${pdf ? 'grid-cols-4' : 'grid-cols-2 sm:grid-cols-4'}`}>
+        <Kpi titolo="Tuffi" valore={String(s.tuffi)} sotto={`${s.giornate} giornate · ${s.metriTotali} m`} />
+        <Kpi titolo="Distanza max" valore={`${s.distanzaMax} m`} sotto={`media ${num(s.distanzaMedia, 0)} m`} />
+        <Kpi titolo="Durata max" valore={tempo(s.durataMax)} sotto={`media ${tempo(s.durataMedia)}`} />
+        <Kpi titolo={`Passo medio ${vasca} m`} valore={`${tempo(s.passoMedio, 2)} s`} sotto={`migliore ${tempo(s.passoMigliore)}`} accento />
+        <Kpi titolo="Virata media" valore={`${tempo(s.viratamedia, 2)} s`} sotto={`migliore ${tempo(s.virataMigliore)}`} />
+        <Kpi titolo="Vel. lorda" valore={`${num(s.velLorda)} m/s`} sotto={`max ${num(s.velLordaMax)} · con virate`} accento />
+        <Kpi titolo="Vel. netta" valore={`${num(s.velNetta)} m/s`} sotto="solo nuoto, senza virate" />
+        <Kpi titolo="Tempo in virata" valore={perc(s.quotaVirate)} sotto="del tempo totale" />
+        <Kpi titolo="Regolarità" valore={perc(s.regolarita)} sotto="variazione tra vasche (più basso = costante)" />
+        <Kpi
+          titolo="Calo nel tuffo"
+          valore={isFinite(s.calo) ? `${s.calo > 0 ? '+' : ''}${num(s.calo, 1)} s` : '–'}
+          sotto="ultima vasca − prima vasca"
+        />
+      </div>
+
+      {confrontoAttrezzi && (
+        <div data-pdf>
+          <ConfrontoAttrezzi tuffi={tuffiAtleta} />
+        </div>
+      )}
+
+      <div data-pdf>
+        <Card titolo="Stima tempi (passo + virata medi)">
+          <div className="grid grid-cols-4 gap-2 text-center">
+            {[50, 100, 150, 200].map((m) => (
+              <div key={m}>
+                <div className="text-xs text-slate-500">{m} m</div>
+                <div className="cifre text-2xl text-sky-700">{tempo(s.proiezione(m))}</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      </div>
+
+      {s.perVasca.length > 1 && (
+        <div data-pdf>
+          <Card titolo="Tempo medio per vasca (1ª, 2ª, …)">
+            <ResponsiveContainer width="100%" height={180}>
+              <BarChart data={s.perVasca.map((p) => ({ ...p, nome: `${p.vasca * vasca}` }))}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={griglia} />
+                <XAxis dataKey="nome" {...assi} />
+                <YAxis {...assi} domain={['dataMin - 1', 'dataMax + 1']} tickFormatter={(v) => Number(v).toFixed(0)} width={30} />
+                <Tooltip {...tooltip} formatter={(v) => [`${Number(v).toFixed(2)} s`, 'tempo medio']} labelFormatter={(l) => `vasca fino a ${l} m`} />
+                <Bar dataKey="media" fill={ARANCIO} radius={[4, 4, 0, 0]} isAnimationActive={anim} />
+              </BarChart>
+            </ResponsiveContainer>
+          </Card>
+        </div>
+      )}
+
+      {s.perVirata.length > 1 && (
+        <div data-pdf>
+          <Card titolo="Tempo medio per virata">
+            <ResponsiveContainer width="100%" height={150}>
+              <BarChart data={s.perVirata.map((p) => ({ ...p, nome: `${p.virata * vasca} m` }))}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={griglia} />
+                <XAxis dataKey="nome" {...assi} />
+                <YAxis {...assi} width={30} />
+                <Tooltip {...tooltip} formatter={(v) => [`${Number(v).toFixed(2)} s`, 'virata media']} />
+                <Bar dataKey="media" fill={AMBRA} radius={[4, 4, 0, 0]} isAnimationActive={anim} />
+              </BarChart>
+            </ResponsiveContainer>
+          </Card>
+        </div>
+      )}
+
+      {s.andamento.length > 1 && (
+        <div data-pdf>
+          <Card titolo="Andamento velocità (media per giornata, m/s)">
+            <ResponsiveContainer width="100%" height={200}>
+              <LineChart data={s.andamento.map((a) => ({ ...a, giorno: dataIt(a.data).slice(0, 5) }))}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={griglia} />
+                <XAxis dataKey="giorno" {...assi} />
+                <YAxis {...assi} width={34} domain={['auto', 'auto']} tickFormatter={(v) => Number(v).toFixed(2)} />
+                <Tooltip {...tooltip} formatter={(v, n) => [`${Number(v).toFixed(2)} m/s`, n === 'velLorda' ? 'lorda' : 'netta']} />
+                <Line dataKey="velLorda" stroke={ARANCIO} strokeWidth={2} dot={{ r: 2.5, fill: ARANCIO }} isAnimationActive={anim} />
+                <Line dataKey="velNetta" stroke={AMBRA} strokeWidth={2} dot={{ r: 2.5, fill: AMBRA }} isAnimationActive={anim} />
+              </LineChart>
+            </ResponsiveContainer>
+            <div className="flex gap-4 text-xs text-slate-500">
+              <span>
+                <span style={{ color: ARANCIO }}>●</span> lorda (con virate)
+              </span>
+              <span>
+                <span style={{ color: AMBRA }}>●</span> netta (solo nuoto)
+              </span>
+            </div>
+          </Card>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** Pulsante PDF: disegna fuori schermo le statistiche dell'atleta (versione chiara), crea il PDF e lo condivide/apre. */
+function EsportaPdf({
+  atleta,
+  filtri,
+  ...blocchi
+}: {
+  atleta: string
+  filtri: string[]
+  s: NonNullable<ReturnType<typeof statistiche>>
+  vasca: number
+  tuffiAtleta: Tuffo[]
+  confrontoAttrezzi: boolean
+}) {
+  const [fase, setFase] = useState<'riposo' | 'preparo' | 'pronto' | 'errore'>('riposo')
+  const [file, setFile] = useState<File | null>(null)
+  const [errore, setErrore] = useState('')
+  const rif = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (fase !== 'preparo') return
+    let annullato = false
+    // attende che i grafici siano disegnati alla larghezza del foglio
+    const t = setTimeout(async () => {
+      try {
+        const f = await creaPdf(rif.current!, `Statistiche ${atleta} ${oggi()}`)
+        if (annullato) return
+        setFile(f)
+        setFase('pronto')
+      } catch (e) {
+        setErrore((e as Error).message)
+        setFase('errore')
+      }
+    }, 800)
+    return () => {
+      annullato = true
+      clearTimeout(t)
+    }
+  }, [fase, atleta])
+
+  const url = useMemo(() => (file ? URL.createObjectURL(file) : ''), [file])
+  useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url])
+  const puoCondividere = !!file && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })
+
+  return (
+    <>
+      <div className="flex items-end justify-between gap-2 pt-1">
+        <div className="min-w-0">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Statistiche</div>
+          <div className="truncate text-2xl font-light text-slate-900">{atleta}</div>
+        </div>
+        <button
+          onClick={() => setFase('preparo')}
+          disabled={fase === 'preparo'}
+          className="taglio-sx h-10 shrink-0 bg-sky-700 pr-4 pl-7 text-sm font-bold tracking-wide text-white disabled:opacity-50"
+        >
+          {fase === 'preparo' ? 'Creo il PDF…' : '⇩ PDF'}
+        </button>
+      </div>
+
+      {fase === 'preparo' &&
+        createPortal(
+          <div style={{ position: 'fixed', left: -10000, top: 0, width: 780 }} aria-hidden>
+            <div ref={rif} className="tema-chiaro space-y-3 p-4">
+              <div data-pdf className="flex items-end justify-between border-b-2 border-[#ff5a1f] pb-3">
+                <div>
+                  <div className="text-xs uppercase tracking-[0.2em] text-slate-500">Statistiche atleta</div>
+                  <div className="text-4xl font-light text-slate-900">{atleta}</div>
+                  <div className="mt-1 text-sm text-slate-600">{filtri.join(' · ')}</div>
+                </div>
+                <div className="text-right text-xs text-slate-500">
+                  <div className="font-semibold text-[#ff5a1f]">Cronometro Apnea</div>
+                  <div>{dataIt(oggi())}</div>
+                </div>
+              </div>
+              <Blocchi {...blocchi} pdf />
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {(fase === 'pronto' || fase === 'errore') && (
+        <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/60 sm:items-center" onClick={() => setFase('riposo')}>
+          <div className="w-full max-w-sm space-y-2 rounded-t-2xl border border-slate-200 bg-card p-4 sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
+            {fase === 'errore' ? (
+              <div className="text-sm text-rose-600">Non sono riuscito a creare il PDF: {errore}</div>
+            ) : (
+              <>
+                <div className="font-semibold">PDF pronto</div>
+                <div className="truncate text-xs text-slate-500">{file?.name}</div>
+                {puoCondividere && (
+                  <button
+                    onClick={() => navigator.share({ files: [file!], title: file!.name }).catch(() => {})}
+                    className="taglio-dx w-full bg-sky-700 py-3 font-bold text-white"
+                  >
+                    Condividi (WhatsApp…)
+                  </button>
+                )}
+                <div className="flex gap-2">
+                  <a href={url} target="_blank" rel="noopener" className="flex-1 rounded-lg py-2.5 text-center ring-1 ring-slate-300">
+                    Apri
+                  </a>
+                  <a href={url} download={file?.name} className="flex-1 rounded-lg py-2.5 text-center ring-1 ring-slate-300">
+                    Scarica
+                  </a>
+                </div>
+              </>
+            )}
+            <button onClick={() => setFase('riposo')} className="w-full py-2 text-sm text-slate-500">
+              Chiudi
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+const ARANCIO = '#ff5a1f'
+const AMBRA = '#f5a623'
 
 function ConfrontoAttrezzi({ tuffi }: { tuffi: Tuffo[] }) {
   const righe = useMemo(() => {
@@ -300,7 +470,7 @@ export function ElencoTuffi({ tuffi, onApri }: { tuffi: Tuffo[]; onApri?: (t: Tu
 
 function Scelta({ valori, valore, onChange, etichetta }: { valori: string[]; valore: string; onChange: (v: string) => void; etichetta?: (v: string) => string }) {
   return (
-    <div className="flex rounded-lg bg-white p-0.5 shadow-sm">
+    <div className="flex rounded-lg bg-card p-0.5">
       {valori.map((v) => (
         <button key={v} onClick={() => onChange(v)} className={`rounded-md px-2.5 py-1 ${valore === v ? 'bg-sky-700 text-white' : 'text-slate-600'}`}>
           {etichetta ? etichetta(v) : v}
@@ -310,11 +480,11 @@ function Scelta({ valori, valore, onChange, etichetta }: { valori: string[]; val
   )
 }
 
-function Kpi({ titolo, valore, sotto }: { titolo: string; valore: string; sotto?: string }) {
+function Kpi({ titolo, valore, sotto, accento }: { titolo: string; valore: string; sotto?: string; accento?: boolean }) {
   return (
-    <div className="rounded-xl bg-white p-3 shadow-sm">
-      <div className="text-xs text-slate-500">{titolo}</div>
-      <div className="font-mono text-xl font-bold">{valore}</div>
+    <div className="rounded-xl border border-slate-200 bg-card p-3">
+      <div className="text-[11px] uppercase tracking-wide text-slate-500">{titolo}</div>
+      <div className={`cifre text-[1.6rem] leading-tight ${accento ? 'text-sky-700' : 'text-slate-900'}`}>{valore}</div>
       {sotto && <div className="text-[11px] leading-tight text-slate-500">{sotto}</div>}
     </div>
   )
@@ -322,13 +492,16 @@ function Kpi({ titolo, valore, sotto }: { titolo: string; valore: string; sotto?
 
 export function Card({ titolo, children }: { titolo: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-xl bg-white p-3 shadow-sm">
-      <div className="mb-2 text-sm font-semibold text-slate-700">{titolo}</div>
+    <div className="rounded-xl border border-slate-200 bg-card p-3">
+      <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-600">
+        <span className="h-3 w-1 rounded-full bg-sky-700" />
+        {titolo}
+      </div>
       {children}
     </div>
   )
 }
 
 export function Vuoto({ testo }: { testo: string }) {
-  return <div className="rounded-xl bg-white p-6 text-center text-sm text-slate-500 shadow-sm">{testo}</div>
+  return <div className="rounded-xl border border-slate-200 bg-card p-6 text-center text-sm text-slate-500">{testo}</div>
 }

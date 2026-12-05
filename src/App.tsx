@@ -21,7 +21,10 @@ export default function App() {
   return (
     <div className="mx-auto min-h-full max-w-3xl px-3 pt-3 pb-24">
       <header className="mb-3 flex items-center justify-between">
-        <h1 className="text-lg font-bold text-sky-900">Cronometro Apnea</h1>
+        <h1 className="text-lg tracking-[0.18em] text-slate-900">
+          <span className="font-light">CRONO</span>
+          <span className="font-bold text-sky-700">APNEA</span>
+        </h1>
         <BadgeSync
           onClick={() => {
             vai('arch')
@@ -35,13 +38,13 @@ export default function App() {
       </div>
       {tab === 'stat' && <Statistiche />}
       {tab === 'arch' && <Archivio />}
-      <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+      <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-[#1a1716]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
         <div className="mx-auto flex max-w-3xl">
           {TABS.map((t) => (
             <button
               key={t.id}
               onClick={() => vai(t.id)}
-              className={`flex flex-1 flex-col items-center py-2 text-xs font-semibold ${tab === t.id ? 'text-sky-700' : 'text-slate-500'}`}
+              className={`flex flex-1 flex-col items-center border-t-2 py-2 text-xs font-semibold ${tab === t.id ? 'border-sky-700 text-sky-700' : 'border-transparent text-slate-500'}`}
             >
               <span className="text-xl leading-none">{t.icona}</span>
               {t.label}
